@@ -343,6 +343,7 @@
   "mask.subtract": "빼기",
   "mask.thickness": "두께",
   "mask.title": "마스크",
+  "mediaBin.importFolder": "폴더 가져오기",
   "mediaBin.importedFiles": "파일 {0}개를 가져왔습니다",
   "mediaBin.importedOneFile": "파일 1개를 가져왔습니다",
   "mediaPane.adjustment": "조정",

@@ -343,6 +343,7 @@
   "mask.subtract": "Kivonás",
   "mask.thickness": "Vastagság",
   "mask.title": "Maszk",
+  "mediaBin.importFolder": "Mappa importálása",
   "mediaBin.importedFiles": "{0} fájl importálva",
   "mediaBin.importedOneFile": "1 fájl importálva",
   "mediaPane.adjustment": "Korrekció",

@@ -343,6 +343,7 @@
   "mask.subtract": "Віднімання",
   "mask.thickness": "Товщина",
   "mask.title": "Маска",
+  "mediaBin.importFolder": "Імпортувати папку",
   "mediaBin.importedFiles": "Імпортовано файлів: {0}",
   "mediaBin.importedOneFile": "Імпортовано 1 файл",
   "mediaPane.adjustment": "Корекція",

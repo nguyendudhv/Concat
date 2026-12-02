@@ -343,6 +343,7 @@
   "mask.subtract": "相减",
   "mask.thickness": "厚度",
   "mask.title": "蒙版",
+  "mediaBin.importFolder": "导入文件夹",
   "mediaBin.importedFiles": "已导入 {0} 个文件",
   "mediaBin.importedOneFile": "已导入 1 个文件",
   "mediaPane.adjustment": "调节",

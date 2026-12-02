@@ -343,6 +343,7 @@
   "mask.subtract": "減算",
   "mask.thickness": "太さ",
   "mask.title": "マスク",
+  "mediaBin.importFolder": "フォルダーを読み込む",
   "mediaBin.importedFiles": "{0} 個のファイルを読み込みました",
   "mediaBin.importedOneFile": "1 個のファイルを読み込みました",
   "mediaPane.adjustment": "調整",

@@ -1873,6 +1873,9 @@ impl Studio {
         // counted on its own shelf under Generated. See MediaBin::shows.
         let items: Vec<&model::Media> = doc_view::bin(self.doc()).map(|(_, item)| item).collect();
         sync(&models.media, self.media.rows(self));
+        // The bin's crumb bar: the path to the folder it is inside,
+        // empty at the root.
+        sync(&models.media_crumbs, self.media.crumbs());
         let imported = |kind: Option<model::MediaKind>| {
             items
                 .iter()
@@ -2531,6 +2534,13 @@ impl Studio {
                     t("studio.importMedia"),
                     Glyph::Import,
                     &keymap::label(&self.prefs, "import"),
+                    true,
+                ),
+                row(
+                    "import-folder",
+                    t("mediaBin.importFolder"),
+                    Glyph::Import,
+                    "",
                     true,
                 ),
                 row(

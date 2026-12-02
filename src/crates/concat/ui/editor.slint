@@ -9,7 +9,7 @@ import {
 import {
     CurveData, CurveGroupData, WheelData, WheelGroupData,
 } from "inspector/grading.slint";
-import { MediaFilter, MediaItemData, TextPresetData } from "workspace/media-pane.slint";
+import { MediaFilter, MediaItemData, FolderCrumbData, TextPresetData } from "workspace/media-pane.slint";
 import { CaptionsSheetData } from "dialogs/captions.slint";
 import { DockDivider, DockSide, SeatBox } from "dock.slint";
 import { PaneKind } from "workspace/pane-switcher.slint";
@@ -71,6 +71,9 @@ export global Editor {
 
     // ── the library ──
     in-out property <[MediaItemData]> media;
+    /// The bin's folder path, root first, while the bin is inside a
+    /// folder; empty at the root. See FolderCrumbData.
+    in-out property <[FolderCrumbData]> media-crumbs;
     in-out property <int> media-count-all;
     in-out property <int> media-count-video;
     in-out property <int> media-count-audio;
@@ -88,14 +91,21 @@ export global Editor {
     in-out property <int> media-jump-token;
 
     callback import-media();
+    /// The media bin's Import Folder button: a folder of media, its
+    /// subfolders' media with it, as one undo step.
+    callback import-folder();
     callback media-filter-changed(filter: MediaFilter);
     callback media-sort-changed(index: int);
     callback media-select(id: int, toggle: bool, range: bool);
+    /// A crumb, or a folder tile, opened: the bin now shows that folder's
+    /// contents. Empty names the root.
+    callback media-open-folder(label: string);
     /// The media bin took a press; Ctrl+A selects its cards (#696).
     callback media-focused();
     /// A marquee closed over the bin's grid, as the block of cells it caught.
     /// See MediaGrid.band-selected: the grid is placed by arithmetic, so the
     /// panel resolves the geometry and Rust only maps cells back to rows.
+    /// A folder tile a band runs over is no card for it to catch.
     callback media-band-selected(columns: int, from-col: int, to-col: int,
         from-row: int, to-row: int, additive: bool);
     callback media-remove(id: int);

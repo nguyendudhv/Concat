@@ -343,6 +343,7 @@
   "mask.subtract": "Restar",
   "mask.thickness": "Grosor",
   "mask.title": "Máscara",
+  "mediaBin.importFolder": "Importar carpeta",
   "mediaBin.importedFiles": "{0} archivos importados",
   "mediaBin.importedOneFile": "1 archivo importado",
   "mediaPane.adjustment": "Ajuste",

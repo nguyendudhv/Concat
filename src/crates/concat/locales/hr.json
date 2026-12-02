@@ -343,6 +343,7 @@
   "mask.subtract": "Oduzmi",
   "mask.thickness": "Debljina",
   "mask.title": "Maska",
+  "mediaBin.importFolder": "Uvezi mapu",
   "mediaBin.importedFiles": "Uvezeno {0} datoteka",
   "mediaBin.importedOneFile": "Uvezena 1 datoteka",
   "mediaPane.adjustment": "Prilagodba",

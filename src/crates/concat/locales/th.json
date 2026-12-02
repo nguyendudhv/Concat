@@ -343,6 +343,7 @@
   "mask.subtract": "ลบออก",
   "mask.thickness": "ความหนา",
   "mask.title": "มาสก์",
+  "mediaBin.importFolder": "นำเข้าโฟลเดอร์",
   "mediaBin.importedFiles": "นำเข้า {0} ไฟล์แล้ว",
   "mediaBin.importedOneFile": "นำเข้า 1 ไฟล์แล้ว",
   "mediaPane.adjustment": "การปรับแต่ง",

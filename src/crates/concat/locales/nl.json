@@ -343,6 +343,7 @@
   "mask.subtract": "Aftrekken",
   "mask.thickness": "Dikte",
   "mask.title": "Masker",
+  "mediaBin.importFolder": "Map importeren",
   "mediaBin.importedFiles": "Bestanden geïmporteerd: {0}",
   "mediaBin.importedOneFile": "1 bestand geïmporteerd",
   "mediaPane.adjustment": "Aanpassing",

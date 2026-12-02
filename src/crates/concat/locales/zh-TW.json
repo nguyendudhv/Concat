@@ -343,6 +343,7 @@
   "mask.subtract": "相減",
   "mask.thickness": "厚度",
   "mask.title": "遮罩",
+  "mediaBin.importFolder": "匯入資料夾",
   "mediaBin.importedFiles": "已匯入 {0} 個檔案",
   "mediaBin.importedOneFile": "已匯入 1 個檔案",
   "mediaPane.adjustment": "調節",

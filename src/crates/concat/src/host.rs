@@ -681,6 +681,14 @@ pub fn pick_files_then(
     );
 }
 
+/// [`pick_files_then`] for a folder: one folder picked, or nothing.
+pub fn pick_folder_then(
+    title: String,
+    then: impl FnOnce(&mut Studio, &App, &Models, std::path::PathBuf) + Send + 'static,
+) {
+    after_dialog(move || crate::platform::pick_folder(&title, ""), then);
+}
+
 fn on_ui_gated(epoch: Option<u64>, body: impl FnOnce(&mut Studio, &App, &Models) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
         Shell::with(|shell, app| {

@@ -343,6 +343,7 @@
   "mask.subtract": "طرح",
   "mask.thickness": "السماكة",
   "mask.title": "قناع",
+  "mediaBin.importFolder": "استيراد مجلد",
   "mediaBin.importedFiles": "تم استيراد {0} ملفات",
   "mediaBin.importedOneFile": "تم استيراد ملف واحد",
   "mediaPane.adjustment": "تعديل",

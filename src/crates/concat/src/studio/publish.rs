@@ -62,6 +62,7 @@ impl Studio {
     /// rest of the window a whole publish would rebuild twice a second.
     pub fn publish_bin(&self, models: &Models) {
         super::sync(&models.media, self.media.rows(self));
+        super::sync(&models.media_crumbs, self.media.crumbs());
     }
 
     /// The project's saved state and the toast, and nothing else: what a

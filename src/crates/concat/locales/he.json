@@ -343,6 +343,7 @@
   "mask.subtract": "חיסור",
   "mask.thickness": "עובי",
   "mask.title": "מסכה",
+  "mediaBin.importFolder": "ייבוא תיקייה",
   "mediaBin.importedFiles": "יובאו {0} קבצים",
   "mediaBin.importedOneFile": "יובא קובץ אחד",
   "mediaPane.adjustment": "התאמה",

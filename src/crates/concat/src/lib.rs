@@ -596,6 +596,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         editor.set_stage_items(ModelRc::from(models.stage.clone()));
         editor.set_stage_guides(ModelRc::from(models.guides.clone()));
         editor.set_media(ModelRc::from(models.media.clone()));
+        editor.set_media_crumbs(ModelRc::from(models.media_crumbs.clone()));
         editor.set_video_effects(ModelRc::from(models.video_effects.clone()));
         editor.set_audio_effects(ModelRc::from(models.audio_effects.clone()));
         editor.set_catalogue_effects(ModelRc::from(models.catalogue_effects.clone()));
@@ -1100,6 +1101,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_media_select(on_window!(|state, row: i32, toggle: bool, range: bool| {
         state.handle(Msg::Media(MediaMsg::Select { row, toggle, range }));
     }));
+    editor.on_media_open_folder(on_window!(|state, label: SharedString| {
+        state.handle(Msg::Media(MediaMsg::OpenFolder(label.to_string())));
+    }));
     editor.on_media_focused(on_window!(|state| {
         state.handle(Msg::Media(MediaMsg::Focused));
     }));
@@ -1141,6 +1145,18 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 Some((i18n::t("common.media"), IMPORT_MEDIA_EXTENSIONS)),
                 |studio, _, _, paths| studio.handle(Msg::Media(MediaMsg::Import(paths))),
             );
+        });
+    });
+    // A folder import: the picker on a turn of its own, like the files
+    // one; the walk and the probe are the bin's worker's afterwards.
+    editor.on_import_folder(|| {
+        Shell::with(|shell, _| {
+            if shell.studio.borrow().session.is_none() {
+                return;
+            }
+            host::pick_folder_then(i18n::t("mediaBin.importFolder"), |studio, _, _, folder| {
+                studio.handle(Msg::Media(MediaMsg::ImportFolder(folder)))
+            });
         });
     });
     // Font files, the way media files come in: the system's picker, and
@@ -2685,6 +2701,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             None,
                             |studio, _, _, paths| {
                                 studio.handle(Msg::Media(MediaMsg::Import(paths)))
+                            },
+                        ),
+                        "import-folder" => host::pick_folder_then(
+                            i18n::t("mediaBin.importFolder"),
+                            |studio, _, _, folder| {
+                                studio.handle(Msg::Media(MediaMsg::ImportFolder(folder)))
                             },
                         ),
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),

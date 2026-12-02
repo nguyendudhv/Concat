@@ -59,6 +59,25 @@ export struct MediaItemData {
     /// once it is there, or for a file that gets none. Until then a scrub
     /// over it reads the file itself and lags; see concat_host::proxy.
     preparing: float,
+    /// A folder tile, not a file card: the grid's door into the folder's
+    /// own files and subfolders. A click opens it; a drag carries the
+    /// whole folder to the lanes.
+    is-folder: bool,
+    /// The folder's full label, from the imported folder down
+    /// ("Vacation/Day 1") — what a drag names and a crumb opens. Empty
+    /// on a file card.
+    folder: string,
+    /// How many files the folder holds on this shelf, its subfolders'
+    /// with them — what the tile's badge says.
+    folder-count: int,
+}
+
+/// One crumb of the bin's folder path, root first: `name` is what the
+/// crumb says, `label` the full folder a click on it opens — empty for
+/// the root itself.
+export struct FolderCrumbData {
+    name: string,
+    label: string,
 }
 
 // ── the page strip ───────────────────────────────────────────────────────────
@@ -443,16 +462,22 @@ export component MediaCard inherits Rectangle {
     property <bool> range;
 
     // The whole card is the drag handle: dragging one onto the timeline is
-    // how material gets into an edit. The DragArea only intercepts once the
-    // press has travelled far enough to be a drag, so the TouchArea inside
-    // keeps its click and its double-click.
+    // how material gets into an edit. A folder card carries the whole
+    // folder — the lanes lay its files end to end where it drops. The
+    // DragArea only intercepts once the press has travelled far enough to
+    // be a drag, so the TouchArea inside keeps its click and its
+    // double-click.
     drag := DragArea {
         // Copy, not move: the bin keeps the file. A DragArea whose data is
         // empty never starts a drag, which is the whole of the opt-out.
-        data: Payload.of("media:\{root.item.id}");
+        data: root.item.is-folder
+            ? Payload.of("media-folder:\{root.item.folder}")
+            : Payload.of("media:\{root.item.id}");
         // The chip under the cursor. Same payload as the data, so what is
         // drawn and what would be dropped cannot come apart.
-        drag-image: Payload.preview("media:\{root.item.id}");
+        drag-image: Payload.preview(root.item.is-folder
+            ? "media-folder:\{root.item.folder}"
+            : "media:\{root.item.id}");
         // Below and right of the cursor, not under it: the hot spot is where
         // the drop lands, and a chip centred on it would cover the very lane
         // edge you are aiming at. Negative, because the offset is measured
@@ -538,12 +563,24 @@ export component MediaCard inherits Rectangle {
                 // faint on purpose: at the badge's own size and colour it read as
                 // a corner mark duplicated into the middle of the tile rather than
                 // as a placeholder.
-                if root.item.thumbnail.width == 0 && root.item.wave == "": Icon {
+                if !root.item.is-folder && root.item.thumbnail.width == 0 && root.item.wave == "": Icon {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     glyph: root.badge;
                     size: 26px;
                     tint: root.mark.with-alpha(0.32);
+                }
+
+                // A folder tile: the folder itself, drawn large and lit on
+                // hover, and its file count on the stamp's scrim — what
+                // opening it lays out, its subfolders' files with them.
+                if root.item.is-folder: Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph: Glyph.folder;
+                    size: 30px;
+                    weight: 1.6;
+                    tint: card.has-hover ? Theme.accent : Theme.fg-muted;
                 }
 
                 // No corner kind badge, on purpose: the artwork already says
@@ -564,7 +601,9 @@ export component MediaCard inherits Rectangle {
                     stamp := Text {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
-                        text: root.item.kind == MediaKind.image
+                        text: root.item.is-folder
+                            ? "\{root.item.folder-count}"
+                            : root.item.kind == MediaKind.image
                             ? (root.item.format == "" ? "still" : root.item.format)
                             : Fmt.short-duration(root.item.duration);
                         color: Theme.on-scrim;
@@ -676,7 +715,9 @@ export component MediaCard inherits Rectangle {
             if card.pressed && !drag.dragging: Image {
                 x: card.mouse-x + 8px;
                 y: card.mouse-y + 4px;
-                source: Payload.preview("media:\{root.item.id}");
+                source: Payload.preview(root.item.is-folder
+                    ? "media-folder:\{root.item.folder}"
+                    : "media:\{root.item.id}");
             }
         }
     }
@@ -810,8 +851,7 @@ component MediaGrid inherits Rectangle {
                 || event.kind == PointerEventKind.cancel) {
                 if (self.drawing) {
                     self.drawing = false;
-                    root.band-selected(
-                        root.cols,
+                    root.band-selected(root.cols,
                         root.first-col(Math.min(self.from-x, self.to-x)),
                         root.last-col(Math.max(self.from-x, self.to-x)),
                         root.first-row(Math.min(self.from-y, self.to-y)),
@@ -878,6 +918,51 @@ component MediaGrid inherits Rectangle {
         menu-height: root.menu-height;
         token: root.own-token;
         selected(id) => { root.menu-selected(id); }
+    }
+}
+
+// ── the folder crumb bar ─────────────────────────────────────────────────────
+
+// The path from the bin's root to the folder it is inside, one crumb a
+// folder, each saying its own name; a click opens it. The bar exists only
+// inside a folder — at the root there is nothing to climb back to, and the
+// grid has the page to itself.
+component FolderCrumbs inherits Rectangle {
+    in property <[FolderCrumbData]> crumbs;
+
+    callback open(label: string);
+
+    height: 22px;
+
+    HorizontalLayout {
+        spacing: 4px;
+
+        for crumb[index] in root.crumbs: HorizontalLayout {
+            spacing: 4px;
+
+            if index > 0: VerticalLayout {
+                alignment: center;
+                Icon {
+                    glyph: Glyph.chevron-right;
+                    size: 10px;
+                    tint: Theme.fg-dim;
+                }
+            }
+
+            press := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open(crumb.label); }
+
+                Text {
+                    text: crumb.name;
+                    color: press.has-hover || index == root.crumbs.length - 1
+                        ? Theme.fg : Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
     }
 }
 
@@ -1558,6 +1643,10 @@ export component MediaPane inherits Rectangle {
     /// side because a Slint model cannot be filtered in the language, and
     /// filtering inside the `for` would leave holes in the grid's indices.
     in property <[MediaItemData]> items;
+    /// The bin's folder path, root first, while the bin is inside a
+    /// folder; empty at the root, where the grid has the page to itself.
+    /// See FolderCrumbData.
+    in property <[FolderCrumbData]> folder-crumbs;
     in property <int> count-all;
     in property <int> count-video;
     in property <int> count-audio;
@@ -1607,9 +1696,15 @@ export component MediaPane inherits Rectangle {
     callback captions-export-srt();
 
     callback import-media();
+    /// The Import Folder button: a folder of media, its subfolders' media
+    /// with it.
+    callback import-folder();
     callback filter-changed(filter: MediaFilter);
-    /// The sort dropdown beside the import button picked a new order.
+    /// The sort dropdown beside the import buttons picked a new order.
     callback sort-changed(index: int);
+    /// A crumb, or a folder tile, opened: the bin now shows that folder's
+    /// contents. Empty names the root.
+    callback open-folder(label: string);
     /// A press on the bin's floor; see Editor.blur.
     callback floor-pressed();
     callback select(id: int, toggle: bool, range: bool);
@@ -2309,17 +2404,25 @@ export component MediaPane inherits Rectangle {
                     padding: 8px;
                     spacing: 8px;
                     // Import holds the left edge at the width its own word
-                    // needs; sort and filter are pushed against the right by
-                    // the gap between, which is the only part of the row with
-                    // any give in it.
+                    // needs, Import Folder beside it for the folders a
+                    // folder import brings in whole; sort is pushed against
+                    // the right by the gap between, which is the only part
+                    // of the row with any give in it.
                     ImportButton {
-                        // The row holds one other control, and two controls
+                        // The row holds two other controls, and controls
                         // side by side at two different heights read as two
                         // rows that failed to line up.
                         height: Theme.h;
                         horizontal-stretch: 0;
                         busy: root.importing;
                         clicked => { root.import-media(); }
+                    }
+                    ImportButton {
+                        height: Theme.h;
+                        horizontal-stretch: 0;
+                        busy: root.importing;
+                        label: I18n.t("mediaBin.importFolder");
+                        clicked => { root.import-folder(); }
                     }
                     Rectangle { horizontal-stretch: 1; }
                     // Sort, and sort only: narrowing the bin by kind is the
@@ -2406,10 +2509,18 @@ export component MediaPane inherits Rectangle {
                         : I18n.t("mediaPane.dropToImport");
                 }
 
-                if root.tab == 0 && root.items.length > 0: HorizontalLayout {
+                if root.tab == 0 && root.items.length > 0: VerticalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
                     padding-bottom: 8px;
+
+                    // Inside a folder, the path back: root first, one crumb
+                    // a folder. At the root the bar is empty and the grid
+                    // has the page to itself, as it always did.
+                    if root.folder-crumbs.length > 0: FolderCrumbs {
+                        crumbs: root.folder-crumbs;
+                        open(label) => { root.open-folder(label); }
+                    }
 
                     MediaGrid {
                         horizontal-stretch: 1;
