@@ -208,6 +208,18 @@ impl Studio {
                 self.transition_selected = None;
                 self.inspector_jump = (self.inspector_jump.0 + 1, "Video", "Enhance");
             }
+            // The files behind the selection — or behind the clip alone,
+            // when it was right-clicked out of it — swapped for same-named
+            // files out of a folder picked on the spot.
+            "replace-folder" => {
+                self.flush_commit();
+                let ids: Vec<String> = if self.selection.iter().any(|held| held == id) {
+                    self.selection.clone()
+                } else {
+                    vec![id.to_owned()]
+                };
+                self.replace_from_folder(&ids);
+            }
             "export-audio" => self.export_clip_audio(id),
             // One of the two ways, or back to the recording when that way
             // is the one already on; on the selection when the clip is in

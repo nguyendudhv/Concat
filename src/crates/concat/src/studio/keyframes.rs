@@ -2260,6 +2260,17 @@ impl Studio {
                 "",
                 frameable,
             ));
+            // The file behind the clip swapped for one of the same name
+            // out of a folder picked on the spot: a re-delivery lands in
+            // the same bin records, and the folder shows there as one of
+            // its own.
+            rows.push(action(
+                "replace-folder",
+                t("timelinePane.replaceFromFolder"),
+                Glyph::Folder,
+                "",
+                !locked && doc_view::media_of(self.doc(), clip).is_some(),
+            ));
             rows.push(rule());
         }
         // One slot, two verbs: the sound is either on its picture or off it.

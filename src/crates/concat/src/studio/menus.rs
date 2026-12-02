@@ -1099,6 +1099,109 @@ impl Studio {
             _ => false,
         }
     }
+
+    /// Replaces the files behind the given clips with same-named files
+    /// out of a folder picked on the spot: a re-delivery of footage lands
+    /// in the bin records it already has, and every clip keeps its place,
+    /// its length, its effects and its keys. The folder's label goes on
+    /// each replaced record, so the folder shows in the bin the way an
+    /// import of its own would.
+    pub fn replace_from_folder(&mut self, ids: &[String]) {
+        // One target a file: two clips cutting the same file are one
+        // replacement.
+        let mut targets: Vec<(MediaId, String)> = Vec::new();
+        for id in ids {
+            let Some(clip) = self.clip(id) else {
+                continue;
+            };
+            let Some(media) = doc_view::media_id(clip) else {
+                continue;
+            };
+            let Some(record) = doc_view::media(self.doc(), media) else {
+                continue;
+            };
+            let name = std::path::Path::new(&record.path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| record.path.clone())
+                .to_lowercase();
+            if !targets.iter().any(|(held, _)| *held == media) {
+                targets.push((media, name));
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        crate::host::pick_folder_then(
+            i18n::t("timelinePane.replaceFromFolder"),
+            move |studio, _, _, folder| studio.replace_folder_picked(targets, folder),
+        );
+    }
+
+    /// The folder is picked; the walk and the probes go to a worker, and
+    /// only the files a target's name matches are read.
+    fn replace_folder_picked(
+        &mut self,
+        targets: Vec<(MediaId, String)>,
+        folder: std::path::PathBuf,
+    ) {
+        let noted = folder.clone();
+        spawn_in_project(
+            move || {
+                let root = folder.clone();
+                let index: std::collections::HashMap<String, std::path::PathBuf> =
+                    concat_host::media::collect_media_files(
+                        &folder,
+                        crate::IMPORT_MEDIA_EXTENSIONS,
+                    )
+                    .into_iter()
+                    .filter_map(|path| {
+                        let name = path.file_name()?.to_str()?.to_lowercase();
+                        Some((name, path))
+                    })
+                    .collect();
+                targets
+                    .into_iter()
+                    .filter_map(|(media, name)| {
+                        let path = index.get(&name)?;
+                        let summary = concat_host::media::probe(&path.to_string_lossy()).ok()?;
+                        let mut with = summary.to_new_media();
+                        with.folder = concat_host::media::relative_folder(&root, &path);
+                        Some((media, with))
+                    })
+                    .collect::<Vec<_>>()
+            },
+            |studio, _, _, matched| studio.replace_folder_matched(matched, noted),
+        );
+    }
+
+    /// The probes are in: one `ReplaceMedia` a matched file, the batch
+    /// one undo step. Nothing matched says so the way relink does.
+    fn replace_folder_matched(
+        &mut self,
+        matched: Vec<(MediaId, concat_doc::model::Media)>,
+        folder: std::path::PathBuf,
+    ) {
+        if matched.is_empty() {
+            let shown = folder.to_string_lossy().into_owned();
+            self.notify(&tf("relink.notInFolder", &[&shown]), false);
+            return;
+        }
+        let replaced = matched.len();
+        let commands: Vec<Command> = matched
+            .into_iter()
+            .map(|(media, with)| Command::ReplaceMedia { media, with })
+            .collect();
+        self.apply(Command::Batch { commands });
+        self.notify(
+            &if replaced == 1 {
+                t("studio.replacedOneFile")
+            } else {
+                tf("studio.replacedFiles", &[&replaced])
+            },
+            false,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1185,5 +1288,38 @@ mod tests {
             bench.doc().items.get(clip).unwrap().start,
             doc_view::tick(10.0)
         );
+    }
+
+    /// A replaced file's record becomes the new file's, its id kept: the
+    /// clips cutting it follow the new name and keep their places, and a
+    /// file that was not replaced is not touched.
+    #[test]
+    fn a_replaced_file_keeps_its_clips_and_their_places() {
+        let mut bench = Bench::new();
+        let lane = bench.main_lane();
+        let old = bench.add_media("take1.mp4", MediaKind::Video, 5.0);
+        let other = bench.add_media("keep.mp4", MediaKind::Video, 3.0);
+        let clip = bench.add_clip(old, lane, 2.0);
+
+        let with = concat_doc::model::Media {
+            path: "/media/re/take2.mp4".into(),
+            name: "take2.mp4".into(),
+            kind: MediaKind::Video,
+            length: Some(doc_view::len(5.0)),
+            folder: Some("Re".into()),
+            ..concat_doc::model::Media::default()
+        };
+        bench.apply(&Command::ReplaceMedia { media: old, with });
+
+        let record = bench.doc().media.get(old).unwrap();
+        assert_eq!(record.path, "/media/re/take2.mp4");
+        assert_eq!(record.name, "take2.mp4");
+        assert_eq!(record.folder.as_deref(), Some("Re"));
+        let kept = bench.doc().media.get(other).unwrap();
+        assert_eq!(kept.path, "/media/keep.mp4");
+
+        let cut = bench.doc().items.get(clip).unwrap();
+        assert_eq!(cut.name, "take2.mp4");
+        assert_eq!(cut.start, doc_view::tick(2.0));
     }
 }
