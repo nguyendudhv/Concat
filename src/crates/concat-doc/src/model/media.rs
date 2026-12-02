@@ -54,6 +54,12 @@ pub struct Media {
     pub beats: Option<BeatMarks>,
     /// What made the file, when it was the editor and not an import.
     pub origin: Option<MediaOrigin>,
+    /// The folder this file was imported from, as the path from the
+    /// imported folder down to the file's own, starting with the folder's
+    /// name: `Vacation/Day 1`. None for a file imported on its own.
+    /// Nothing but the import writes it; the bin reads it to group its
+    /// cards.
+    pub folder: Option<String>,
     /// Whether this is a template's slot: a stand-in that says what kind
     /// of file belongs here, for the person's own to replace.
     pub placeholder: bool,

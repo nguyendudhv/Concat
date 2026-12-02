@@ -107,6 +107,52 @@ fn an_empty_document_is_a_few_lines() {
     assert_eq!(open(&text).tables(), &Model::default());
 }
 
+#[test]
+fn a_file_s_imported_folder_is_written_read_and_kept() {
+    let fx = fixture();
+    assert!(
+        fx.doc.media.iter().all(|(_, media)| media.folder.is_none()),
+        "a file imported on its own carries no folder"
+    );
+    let plain = file::write(&fx.doc);
+    assert!(!plain.contains("folder"), "{plain}");
+    assert_eq!(open(&plain).tables(), fx.doc.tables());
+
+    let doc = apply(&fx.doc, |draft| {
+        let id: MediaId = draft.mint().unwrap();
+        let mut imported = video_file();
+        imported.folder = Some("Vacation/Day 1".into());
+        draft.media.insert(id, imported).unwrap();
+    });
+    let text = file::write(&doc);
+    assert!(text.contains(r#""folder":"Vacation/Day 1""#), "{text}");
+    let back = open(&text);
+    assert_eq!(back.tables(), doc.tables());
+    assert!(
+        back.media
+            .iter()
+            .any(|(_, media)| media.folder.as_deref() == Some("Vacation/Day 1")),
+        "the folder reads back as it was written"
+    );
+
+    // What a later build wrote beside the folder is kept where it was.
+    let later = text.replace(
+        r#""folder":"Vacation/Day 1""#,
+        r#""folder":"Vacation/Day 1","kept":"sure""#,
+    );
+    assert_ne!(later, text);
+    let back = open(&later);
+    assert!(
+        back.media
+            .iter()
+            .any(|(_, media)| media.folder.as_deref() == Some("Vacation/Day 1")),
+        "the folder itself is read as ever"
+    );
+    let saved = file::write(&back);
+    assert!(saved.contains(r#""kept":"sure""#), "{saved}");
+    assert_eq!(file::write(&open(&saved)), saved);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
