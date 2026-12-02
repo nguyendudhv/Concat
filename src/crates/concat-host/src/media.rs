@@ -218,6 +218,70 @@ const IMAGE_EXTENSIONS: &[&str] = &[
     "svgz",
 ];
 
+/// Every file under `root`, in folders or below, whose extension (case
+/// aside) is in `extensions`, sorted so a run reads the same every time.
+/// Hidden entries (leading dot) are skipped at every level. Folder
+/// symlinks are not followed.
+///
+/// A folder that will not open contributes nothing: the import takes what
+/// it can read rather than failing the whole folder. What `read_dir`
+/// hands over is told as it is - a symlink is neither folder nor file -
+/// so only plain files are taken, and a folder symlink is never walked
+/// into, however deep it points.
+pub fn collect_media_files(root: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+    fn walk(folder: &Path, extensions: &[&str], files: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(&path, extensions, files);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| extensions.iter().any(|kept| ext.eq_ignore_ascii_case(kept)))
+            {
+                files.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, extensions, &mut files);
+    files.sort();
+    files
+}
+
+/// The folder label for a file under an imported folder: the file's parent
+/// folders after `root`, prefixed with `root`'s own name, `/`-separated —
+/// `Vacation` for a file straight inside, `Vacation/Day 1` one folder down.
+/// None when `path` is not inside `root`.
+///
+/// Purely a matter of the two paths: the walk above has already said what
+/// is a file under the folder, so this stats nothing and costs a compare
+/// per file of the import.
+pub fn relative_folder(root: &Path, path: &Path) -> Option<String> {
+    let rest = path.strip_prefix(root).ok()?;
+    // `path` is `root` itself: a folder is no file of its own.
+    if rest.as_os_str().is_empty() {
+        return None;
+    }
+    let mut label = root.file_name()?.to_string_lossy().into_owned();
+    let mut parts = rest.components();
+    parts.next_back(); // the file's own name is not a folder
+    for part in parts {
+        label.push('/');
+        label.push_str(&part.as_os_str().to_string_lossy());
+    }
+    Some(label)
+}
+
 /// Decides whether a file is footage, sound or a still.
 ///
 /// Extension first, because that is what the user means by "a png", and the
@@ -1578,6 +1642,88 @@ mod tests {
         let small_frozen =
             freeze_still(&project, &small_path, "c2", 0.0, None).expect("freezes small");
         assert_eq!(small_frozen.size, concat_doc::model::Size::new(320, 180));
+
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A folder walk takes the media files of the folder and of every
+    /// folder below it, skips what is hidden or not a plain file, and
+    /// reads the same order every time.
+    #[test]
+    fn a_folder_walk_takes_the_media_files_of_the_folder_and_below() {
+        let scratch =
+            std::env::temp_dir().join(format!("concat-folder-walk-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(scratch.join("sub").join("deep")).expect("dirs");
+        std::fs::create_dir_all(scratch.join(".secret")).expect("hidden dir");
+        std::fs::write(scratch.join("a.mp4"), b"").expect("writes");
+        std::fs::write(scratch.join("b.MP4"), b"").expect("writes");
+        std::fs::write(scratch.join("notes.txt"), b"").expect("writes");
+        std::fs::write(scratch.join(".cover.png"), b"").expect("writes");
+        std::fs::write(scratch.join("sub").join("c.webm"), b"").expect("writes");
+        std::fs::write(scratch.join("sub").join("deep").join("d.mkv"), b"").expect("writes");
+        std::fs::write(scratch.join(".secret").join("e.mp4"), b"").expect("writes");
+        // A folder behind a symlink is not walked into, so its files are
+        // not taken twice.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(scratch.join("sub"), scratch.join("alias")).expect("symlink");
+        // A socket is a file to `ls` and no media to anyone.
+        #[cfg(unix)]
+        let _socket =
+            std::os::unix::net::UnixListener::bind(scratch.join("pipe.sock")).expect("binds");
+
+        let found = collect_media_files(&scratch, &["mp4", "WEBM", "mkv"]);
+        let names: Vec<String> = found
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a.mp4", "b.MP4", "c.webm", "d.mkv"]);
+        // The whole paths, in the order a run reads every time.
+        assert_eq!(
+            collect_media_files(&scratch, &["mp4", "webm", "MKV"]),
+            found
+        );
+        // No extension to want, no file taken.
+        assert!(collect_media_files(&scratch, &[]).is_empty());
+
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A folder label is the file's way from the imported folder down to
+    /// its own, under the folder's name; nothing outside the folder, and
+    /// the folder itself, has one.
+    #[test]
+    fn a_folder_label_is_the_file_s_way_from_the_imported_folder() {
+        let scratch =
+            std::env::temp_dir().join(format!("concat-folder-label-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let root = scratch.join("Vacation");
+        std::fs::create_dir_all(root.join("Day 1").join("Morning")).expect("dirs");
+        std::fs::write(root.join("beach.mp4"), b"").expect("writes");
+        std::fs::write(root.join("Day 1").join("still.png"), b"").expect("writes");
+        std::fs::write(root.join("Day 1").join("Morning").join("dawn.mp4"), b"").expect("writes");
+
+        assert_eq!(
+            relative_folder(&root, &root.join("beach.mp4")).as_deref(),
+            Some("Vacation")
+        );
+        assert_eq!(
+            relative_folder(&root, &root.join("Day 1").join("still.png")).as_deref(),
+            Some("Vacation/Day 1")
+        );
+        assert_eq!(
+            relative_folder(&root, &root.join("Day 1").join("Morning").join("dawn.mp4")).as_deref(),
+            Some("Vacation/Day 1/Morning")
+        );
+        // A file from somewhere else has no folder label.
+        assert_eq!(
+            relative_folder(&root, &scratch.join("elsewhere").join("clip.mp4")),
+            None
+        );
+        // Nor does the folder itself, nor a file asked to be its own root.
+        assert_eq!(relative_folder(&root, &root), None);
+        let file_root = root.join("beach.mp4");
+        assert_eq!(relative_folder(&file_root, &file_root), None);
 
         let _ = std::fs::remove_dir_all(&scratch);
     }
