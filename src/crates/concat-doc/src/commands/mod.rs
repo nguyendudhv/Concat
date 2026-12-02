@@ -326,6 +326,16 @@ pub enum Command {
         /// The file taking its place.
         file: Media,
     },
+    /// `replaceMedia`: a file's record becomes another file's, its id
+    /// kept. Every clip cutting it keeps its place, length and speed, its
+    /// effects and its keys; each clip's in-point goes back to the new
+    /// file's start and its name follows the file.
+    ReplaceMedia {
+        /// The file being replaced.
+        media: MediaId,
+        /// The file taking its place.
+        with: Media,
+    },
     /// `updateMediaPath`: where a file is now (relink).
     UpdateMediaPath {
         /// The file.
@@ -933,6 +943,7 @@ impl Command {
             Command::RemoveMedia { .. } => "Remove file",
             Command::SetMediaPlaceholder { .. } => "Mark slot",
             Command::FillSlot { .. } => "Fill slot",
+            Command::ReplaceMedia { .. } => "Replace file",
             Command::UpdateMediaPath { .. } => "Relink file",
             Command::SetMediaColorRange { .. } => "Set colour range",
             Command::SetMediaBeats { .. } => "Mark beats",
@@ -1174,6 +1185,7 @@ impl Ed<'_> {
                 self.media_mut(*media, |m| m.placeholder = *placeholder)
             }
             C::FillSlot { media, file } => self.fill_slot(*media, file),
+            C::ReplaceMedia { media, with } => self.replace_media_record(*media, with),
             C::UpdateMediaPath { media, path } => {
                 self.media_mut(*media, |m| m.path.clone_from(path))
             }
