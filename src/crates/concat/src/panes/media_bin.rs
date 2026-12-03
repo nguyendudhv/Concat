@@ -194,6 +194,15 @@ impl MediaBin {
                     .collect();
             }
             MediaMsg::Remove(row) => {
+                // A folder tile wears the same cross as a card, and its
+                // row names a folder, not a file: asking it to remove a
+                // file by that row finds nothing and says nothing. The
+                // cross asks first, the way the tile's menu does, for a
+                // folder is many files and the clips on them at once.
+                if let Some(label) = self.folder_by_row(row) {
+                    studio.ask_remove_folder(&label);
+                    return;
+                }
                 if let Some((id, media)) = self
                     .by_row(studio.committed(), row)
                     .map(|item| (item.id.clone(), item.media))
@@ -339,15 +348,6 @@ impl MediaBin {
             .iter()
             .find(|(_, held)| **held == row)
             .map(|(label, _)| label.clone())
-    }
-
-    /// Opens the bin onto a folder, empty naming the root. Whatever was
-    /// selected was selected in the scope left behind, so it goes, and
-    /// with it the anchor a Shift range measures from.
-    fn open_into(&mut self, label: String) {
-        self.opened = (!label.is_empty()).then_some(label);
-        self.selected.clear();
-        self.anchor = None;
     }
 
     /// The bin steps out of a folder that has gone. A removed folder has
@@ -1224,6 +1224,26 @@ mod tests {
         bin.open_into("Alps".into());
         bin.forget_folder("Beach");
         assert_eq!(bin.opened.as_deref(), Some("Alps"));
+    }
+
+    /// A tile's cross names the folder, and no file: the row a card's
+    /// removal walks resolves no tile, and the row a tile carries is
+    /// nothing a file lookup would take. Remove used to walk the file
+    /// lookup alone, so the cross on a folder did nothing at all.
+    #[test]
+    fn a_tile_row_names_a_folder_and_no_file() {
+        let mut bin = MediaBin::default();
+        let mut project = project();
+        project.add_in("b1", "surf.mp4", Kind::Video, "Beach");
+        bin.assign_rows(project.doc());
+        let row = bin.folder_row("Beach");
+        assert!(row < 0, "a tile's row is below every card's");
+        assert_eq!(bin.folder_by_row(row).as_deref(), Some("Beach"));
+        assert!(bin.by_row(project.doc(), row).is_none());
+        // And a card's row is still a card's, the cross and all.
+        let card_row = bin.row_of(&project.id("b1")).unwrap_or(0);
+        assert!(bin.by_row(project.doc(), card_row).is_some());
+        assert_eq!(bin.folder_by_row(card_row), None);
     }
 
     #[test]
