@@ -1148,7 +1148,6 @@ impl Studio {
         let noted = folder.clone();
         spawn_in_project(
             move || {
-                let root = folder.clone();
                 let index: std::collections::HashMap<String, std::path::PathBuf> =
                     concat_host::media::collect_media_files(
                         &folder,
@@ -1164,14 +1163,27 @@ impl Studio {
                     .into_iter()
                     .filter_map(|(media, name)| {
                         let path = index.get(&name)?;
-                        let summary = concat_host::media::probe(&path.to_string_lossy()).ok()?;
-                        let mut with = summary.to_new_media();
-                        with.folder = concat_host::media::relative_folder(&root, &path);
-                        Some((media, with))
+                        Some((media, path.clone()))
                     })
                     .collect::<Vec<_>>()
             },
-            |studio, _, _, matched| studio.replace_folder_matched(matched, noted),
+            move |_, _, _, matched| {
+                // The probes over the pool, a slice a worker, the way an
+                // import's run: one worker reading a hundred and
+                // ninety-one files in turn was four and a half minutes of
+                // io worker held, and the wait was the edit's only news.
+                let root = noted.clone();
+                crate::host::spawn_in_project_fanned(
+                    matched,
+                    move |(media, path)| {
+                        let summary = concat_host::media::probe(&path.to_string_lossy()).ok()?;
+                        let mut with = summary.to_new_media();
+                        with.folder = concat_host::media::relative_folder(&root, path);
+                        Some((*media, with))
+                    },
+                    move |studio, _, _, probed| studio.replace_folder_matched(probed, noted),
+                );
+            },
         );
     }
 
@@ -1179,9 +1191,11 @@ impl Studio {
     /// one undo step. Nothing matched says so the way relink does.
     fn replace_folder_matched(
         &mut self,
-        matched: Vec<(MediaId, concat_doc::model::Media)>,
+        probed: Vec<Option<(MediaId, concat_doc::model::Media)>>,
         folder: std::path::PathBuf,
     ) {
+        let matched: Vec<(MediaId, concat_doc::model::Media)> =
+            probed.into_iter().flatten().collect();
         if matched.is_empty() {
             let shown = folder.to_string_lossy().into_owned();
             self.notify(&tf("relink.notInFolder", &[&shown]), false);

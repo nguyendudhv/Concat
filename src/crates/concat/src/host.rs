@@ -15,7 +15,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use concat_doc::model::MediaKind;
 use concat_host::export::Exporter;
@@ -498,6 +499,92 @@ pub fn spawn_in_project_publishing<T: Send + 'static>(
     submit(sched::Lane::Io, what, Some(epoch), move || {
         deliver_then(Some(epoch), work(), then, publish)
     });
+}
+
+/// [`spawn_in_project`] for work that is a list of files read the same
+/// way — a folder's media, a picked folder's matches. One job takes each
+/// slice of the list, so the pool's io workers read them at once: a
+/// folder's two hundred probes are then a slice apiece rather than one
+/// worker's four and a half minutes, which is what a 196-file import
+/// measured before (a stalled io worker, twice).
+///
+/// The slices write into one answer, each at its own place, so the order
+/// of `items` is the order of the result — the bin's import order among
+/// them. The slice that ends last hands the whole answer to `then`, once
+/// and on the window's thread: the batch stays one undo step and one
+/// publish, as a single job would have made it.
+pub fn spawn_in_project_fanned<T: Send + Sync + 'static, R: Send + 'static>(
+    items: Vec<T>,
+    one: impl Fn(&T) -> R + Send + Sync + 'static,
+    then: impl FnOnce(&mut Studio, &App, &Models, Vec<R>) + Send + 'static,
+) {
+    let epoch = project_epoch();
+    let total = items.len();
+    if total == 0 {
+        deliver(Some(epoch), Vec::new(), then);
+        return;
+    }
+    let workers = concat_host::jobs::scheduler()
+        .budget()
+        .lane(sched::Lane::Io)
+        .workers
+        .max(1);
+    // Two slices a worker: a slice ends often enough that the pool stays
+    // fed while one of them finds a slow disk, without a job per file.
+    let step = total.div_ceil(workers * 2).max(1);
+    let items = Arc::new(items);
+    let one = Arc::new(one);
+    let then = Arc::new(Mutex::new(Some(then)));
+    let answer: Arc<Mutex<Vec<Option<R>>>> =
+        Arc::new(Mutex::new((0..total).map(|_| None).collect()));
+    let left = Arc::new(AtomicUsize::new(total.div_ceil(step)));
+    let mut from = 0;
+    while from < total {
+        let to = (from + step).min(total);
+        let (items, one, answer, left, then) = (
+            Arc::clone(&items),
+            Arc::clone(&one),
+            Arc::clone(&answer),
+            Arc::clone(&left),
+            Arc::clone(&then),
+        );
+        submit(
+            sched::Lane::Io,
+            "host: a slice of a folder's files",
+            Some(epoch),
+            move || {
+                // Read and decode outside the lock; it is held only to
+                // put a slice's answers where they belong.
+                let made: Vec<(usize, R)> = items[from..to]
+                    .iter()
+                    .enumerate()
+                    .map(|(at, item)| (from + at, one(item)))
+                    .collect();
+                {
+                    let mut held = answer
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    for (at, found) in made {
+                        held[at] = Some(found);
+                    }
+                }
+                if left.fetch_sub(1, Ordering::AcqRel) != 1 {
+                    return;
+                }
+                let Some(then) = then.lock().unwrap_or_else(|p| p.into_inner()).take() else {
+                    return;
+                };
+                let whole = answer
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .iter_mut()
+                    .filter_map(|slot| slot.take())
+                    .collect();
+                deliver(Some(epoch), whole, then);
+            },
+        );
+        from = to;
+    }
 }
 
 /// [`spawn_in_project`] for the monitor's frames. While playback runs a

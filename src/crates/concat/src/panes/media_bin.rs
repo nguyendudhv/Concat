@@ -236,21 +236,30 @@ impl MediaBin {
                 if studio.session.is_none() {
                     return;
                 }
-                // The walk and the probe both on the worker: a folder of
-                // any size, and none of it on the window's thread. The
-                // extension list is the import dialog's own, so a folder
-                // import cannot bring in a file the file import would not.
+                // The walk on the worker: none of it on the window's
+                // thread. The extension list is the import dialog's own,
+                // so a folder import cannot bring in a file the file
+                // import would not.
+                let labeled = root.clone();
                 spawn_in_project(
-                    move || {
-                        media::collect_media_files(&root, crate::IMPORT_MEDIA_EXTENSIONS)
-                            .iter()
-                            .map(|path| {
-                                media::probe(&path.to_string_lossy())
-                                    .map(|summary| (summary, media::relative_folder(&root, path)))
-                            })
-                            .collect::<Vec<_>>()
+                    move || media::collect_media_files(&root, crate::IMPORT_MEDIA_EXTENSIONS),
+                    move |_, _, _, files| {
+                        // And the probes over the pool, a slice a worker:
+                        // one worker reading two hundred files in turn
+                        // took four and a half minutes, and the wait was
+                        // the import's only news.
+                        crate::host::spawn_in_project_fanned(
+                            files,
+                            move |path| {
+                                media::probe(&path.to_string_lossy()).map(|summary| {
+                                    (summary, media::relative_folder(&labeled, path))
+                                })
+                            },
+                            |studio, _, _, results| {
+                                studio.handle(Msg::Media(MediaMsg::Imported(results)))
+                            },
+                        );
                     },
-                    |studio, _, _, results| studio.handle(Msg::Media(MediaMsg::Imported(results))),
                 );
             }
             MediaMsg::Imported(results) => {
