@@ -1220,6 +1220,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_library_save_template(on_window!(|state| {
         state.save_template();
     }));
+    editor.on_library_use_template(on_window!(|state, path: SharedString| {
+        state.use_template(path.as_str());
+    }));
     // Nothing borrowed: the dialog is asked on a turn of its own, and the
     // files it answers with are imported there; see `host::after_dialog`.
     editor.on_library_import_lut(Studio::import_lut);
@@ -2757,14 +2760,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         // back; the window follows below, once the studio
                         // is let go. Nothing on the launch screen, which
                         // has no monitor.
-                        "preview-full" => {
-                            if !state.on_start {
-                                state.preview_full = !state.preview_full;
-                                log::info!(
-                                    "preview: full screen {}",
-                                    if state.preview_full { "on" } else { "off" }
-                                );
-                            }
+                        "preview-full" if !state.on_start => {
+                            state.preview_full = !state.preview_full;
+                            log::info!(
+                                "preview: full screen {}",
+                                if state.preview_full { "on" } else { "off" }
+                            );
                         }
                         "magnetic" => state.handle(Msg::Timeline(TimelineMsg::MagneticToggled)),
                         "linkage" => {

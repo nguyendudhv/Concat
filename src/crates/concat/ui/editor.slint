@@ -9,7 +9,9 @@ import {
 import {
     CurveData, CurveGroupData, WheelData, WheelGroupData,
 } from "inspector/grading.slint";
-import { MediaFilter, MediaItemData, FolderCrumbData, TextPresetData } from "workspace/media-pane.slint";
+import {
+    MediaFilter, MediaItemData, FolderCrumbData, TemplateCardData, TextPresetData,
+} from "workspace/media-pane.slint";
 import { CaptionsSheetData } from "dialogs/captions.slint";
 import { DockDivider, DockSide, SeatBox } from "dock.slint";
 import { PaneKind } from "workspace/pane-switcher.slint";
@@ -74,6 +76,7 @@ export global Editor {
     /// The bin's folder path, root first, while the bin is inside a
     /// folder; empty at the root. See FolderCrumbData.
     in-out property <[FolderCrumbData]> media-crumbs;
+    in-out property <[TemplateCardData]> templates;
     in-out property <int> media-count-all;
     in-out property <int> media-count-video;
     in-out property <int> media-count-audio;
@@ -139,6 +142,7 @@ export global Editor {
     in-out property <string> library-audition;
     callback library-apply-audio(effect-id: string);
     callback library-save-template();
+    callback library-use-template(path: string);
     /// Adjustments page: import `.cube` tables as looks of the user's own,
     /// which its LUTs shelf lists.
     callback library-import-lut();

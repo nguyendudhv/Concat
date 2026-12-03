@@ -751,6 +751,7 @@ pub struct Models {
     /// The bin's folder crumbs, the path from the root to the folder the
     /// bin is inside; empty at the root. See `MediaBin::crumbs`.
     pub media_crumbs: Rc<VecModel<FolderCrumbData>>,
+    pub templates: Rc<VecModel<TemplateCardData>>,
     pub video_effects: Rc<VecModel<EffectData>>,
     pub audio_effects: Rc<VecModel<EffectData>>,
     /// The catalogue's shelves, one list per kind, and the shelf labels.
@@ -866,6 +867,7 @@ impl Models {
             guides: Rc::new(VecModel::default()),
             media: Rc::new(VecModel::default()),
             media_crumbs: Rc::new(VecModel::default()),
+            templates: Rc::new(VecModel::default()),
             video_effects: Rc::new(VecModel::default()),
             audio_effects: Rc::new(VecModel::default()),
             catalogue_effects: Rc::new(VecModel::default()),
@@ -1046,6 +1048,8 @@ pub struct Studio {
     /// Unsaved changes, and the timer that writes them.
     dirty: bool,
     autosave: slint::Timer,
+    /// The user's saved template bundles, loaded at startup and after saves.
+    saved_templates: Vec<concat_host::templates::TemplateInfo>,
 
     // ── the bin ──
     pub media: crate::panes::media_bin::MediaBin,
@@ -2944,6 +2948,7 @@ impl Studio {
         let languages = i18n::languages(&host.dirs);
         let recents = projects::recents(&host.dirs.config);
         let text_presets = presets::all(&host.dirs);
+        let saved_templates = templates::list(&host.dirs.config);
         let mut studio = Self {
             prefs,
             library: Default::default(),
@@ -2952,6 +2957,7 @@ impl Studio {
             document: Document::default(),
             dirty: false,
             autosave: slint::Timer::default(),
+            saved_templates,
             media: crate::panes::media_bin::MediaBin::default(),
             peaks: HashMap::new(),
             beats: HashMap::new(),
