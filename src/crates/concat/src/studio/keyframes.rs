@@ -2129,6 +2129,9 @@ impl Studio {
         if let Some(id) = self.menu_media.as_deref() {
             return self.media_menu(id);
         }
+        if self.menu_folder.is_some() {
+            return self.folder_menu();
+        }
         let Some(id) = self.menu_target.as_deref() else {
             return Vec::new();
         };
@@ -2442,6 +2445,23 @@ impl Studio {
         }
         rows.push(action("remove", t("common.remove"), Glyph::Trash, true));
         rows
+    }
+
+    /// The menu of a folder's tile: one verb, and a dangerous one. What
+    /// it reaches is answered by `ask_remove_folder`, which asks first —
+    /// a folder is many files, and their clips, at once.
+    fn folder_menu(&self) -> Vec<MenuItemData> {
+        vec![MenuItemData {
+            id: "remove-folder".into(),
+            label: t("mediaBin.removeFolder").into(),
+            kind: MenuRow::Action,
+            glyph: Glyph::Trash,
+            shortcut: "".into(),
+            enabled: true,
+            danger: true,
+            checkable: false,
+            checked: false,
+        }]
     }
 
     /// A row of a bin card's menu, for the media it was opened on.

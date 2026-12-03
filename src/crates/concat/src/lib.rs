@@ -1930,6 +1930,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_clip_context(on_window!(|state, id: SharedString| {
         state.menu_token += 1;
         state.menu_media = None;
+        state.menu_folder = None;
         if state.clip(id.as_str()).is_none() {
             state.menu_target = None;
             return;
@@ -1944,12 +1945,26 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_media_context(on_window!(|state, row: i32| {
         state.menu_token += 1;
         state.menu_target = None;
-        state.menu_media = state
-            .media
-            .by_row(state.doc(), row)
-            .map(|card| card.id.clone());
+        // A folder tile's row names a folder and not a file: it keeps its
+        // own target, for its menu has the one verb a folder has and none
+        // of a card's rows would read back onto it.
+        state.menu_folder = state.media.folder_by_row(row);
+        state.menu_media = if state.menu_folder.is_some() {
+            None
+        } else {
+            state
+                .media
+                .by_row(state.doc(), row)
+                .map(|card| card.id.clone())
+        };
     }));
     editor.on_menu_selected(on_window!(|state, action: SharedString| {
+        if let Some(label) = state.menu_folder.clone() {
+            if action.as_str() == "remove-folder" {
+                state.ask_remove_folder(&label);
+            }
+            return;
+        }
         if let Some(id) = state.menu_media.clone() {
             state.media_action(&id, action.as_str());
             return;

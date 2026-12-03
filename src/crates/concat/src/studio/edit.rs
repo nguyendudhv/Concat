@@ -96,11 +96,38 @@ impl Studio {
         self.confirm = Some(Confirm::RemoveTrack { lane });
     }
 
+    /// Asks before a folder imported into the bin goes. Removing a single
+    /// file takes the clips cut from it too; a folder is a hundred files
+    /// at once, so what it reaches is said out loud before it happens.
+    pub fn ask_remove_folder(&mut self, label: &str) {
+        if crate::panes::media_bin::folder_media(self.doc(), label).is_empty() {
+            return;
+        }
+        self.confirm = Some(Confirm::RemoveFolder {
+            label: label.to_owned(),
+        });
+    }
+
     /// The confirmation sheet's answer: go ahead with what it asked about.
     pub fn confirm_accepted(&mut self) {
         match self.confirm.take() {
             Some(Confirm::RemoveTrack { lane }) => {
                 self.apply(Command::RemoveTrack { lane });
+            }
+            Some(Confirm::RemoveFolder { label }) => {
+                let media = crate::panes::media_bin::folder_media(self.doc(), &label);
+                if !media.is_empty() {
+                    // One step: the folder's files and every clip cut from
+                    // them, which `RemoveMedia` takes with its file, go
+                    // together and come back together.
+                    self.apply(Command::Batch {
+                        commands: media
+                            .into_iter()
+                            .map(|media| Command::RemoveMedia { media })
+                            .collect(),
+                    });
+                }
+                self.media.forget_folder(&label);
             }
             Some(Confirm::ReplaceExport { .. }) => {
                 self.handle(crate::panes::Msg::Export(
@@ -150,6 +177,34 @@ impl Studio {
                     title: t("timeline.deleteTrackTitle").into(),
                     message: message.into(),
                     action: t("common.delete").into(),
+                    ..Default::default()
+                }
+            }
+            Confirm::RemoveFolder { label } => {
+                let files = crate::panes::media_bin::folder_media(self.doc(), label);
+                let held: std::collections::HashSet<_> = files.iter().copied().collect();
+                let cut = self
+                    .doc()
+                    .items
+                    .iter()
+                    .filter(|(_, item)| {
+                        matches!(&item.content, model::Content::Media(cut) if held.contains(&cut.media))
+                    })
+                    .count();
+                // The count of clips is not spelled out: one clip or a
+                // hundred would need the noun twice over. What the person
+                // must know is that the clips go, and how many files.
+                let message = match (files.len(), cut) {
+                    (1, 0) => t("mediaBin.removeFolderFile"),
+                    (1, _) => t("mediaBin.removeFolderFileClips"),
+                    (n, 0) => tf("mediaBin.removeFolderFiles", &[&n]),
+                    (n, _) => tf("mediaBin.removeFolderFilesClips", &[&n]),
+                };
+                crate::ui::ConfirmData {
+                    open: true,
+                    title: t("mediaBin.removeFolderTitle").into(),
+                    message: message.into(),
+                    action: t("common.remove").into(),
                     ..Default::default()
                 }
             }

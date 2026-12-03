@@ -334,11 +334,36 @@ impl MediaBin {
     }
 
     /// The folder a tile's row opens, if the row names one.
-    fn folder_by_row(&self, row: i32) -> Option<String> {
+    pub(crate) fn folder_by_row(&self, row: i32) -> Option<String> {
         self.folder_rows
             .iter()
             .find(|(_, held)| **held == row)
             .map(|(label, _)| label.clone())
+    }
+
+    /// Opens the bin onto a folder, empty naming the root. Whatever was
+    /// selected was selected in the scope left behind, so it goes, and
+    /// with it the anchor a Shift range measures from.
+    fn open_into(&mut self, label: String) {
+        self.opened = (!label.is_empty()).then_some(label);
+        self.selected.clear();
+        self.anchor = None;
+    }
+
+    /// The bin steps out of a folder that has gone. A removed folder has
+    /// no cards left to show, and a crumb bar over a folder that is not
+    /// there is a path out of nothing; the selection went with the cards
+    /// it was made of, and the bin stands at the root again.
+    pub fn forget_folder(&mut self, label: &str) {
+        let inside = self
+            .opened
+            .as_deref()
+            .is_some_and(|held| held == label || held.starts_with(&format!("{label}/")));
+        if inside {
+            self.opened = None;
+            self.selected.clear();
+            self.anchor = None;
+        }
     }
 
     /// Opens the bin onto a folder, empty naming the root. Whatever was
@@ -427,10 +452,13 @@ impl MediaBin {
         let columns = columns.max(1);
         for (cell, entry) in (0..).zip(self.entries(doc)) {
             let (row, col) = (cell / columns, cell % columns);
-            if row >= from_row && row <= to_row && col >= from_col && col <= to_col {
-                if let Entry::File(item) = entry {
-                    next.insert(item.id.clone());
-                }
+            if row >= from_row
+                && row <= to_row
+                && col >= from_col
+                && col <= to_col
+                && let Entry::File(item) = entry
+            {
+                next.insert(item.id.clone());
             }
         }
         next
@@ -685,8 +713,6 @@ pub(crate) fn folder_media(doc: &Model, label: &str) -> Vec<MediaId> {
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files.into_iter().map(|(_, media)| media).collect()
 }
-
-/// Every file of the bin as a card, in the order they came in.
 
 /// One `AddMedia` per file the probe accepted, the folder set on the ones
 /// a folder import brought in; the files it refused, with their reasons.
@@ -1172,6 +1198,32 @@ mod tests {
         // Nothing of another folder's, and nothing of no folder's.
         assert_eq!(folder_media(project.doc(), "Alps").len(), 1);
         assert!(folder_media(project.doc(), "Nowhere").is_empty());
+    }
+
+    /// A folder that has gone takes the bin out of it: the crumb bar over
+    /// a folder whose cards are gone is a path out of nothing, and the
+    /// selection went with the cards it was made of.
+    #[test]
+    fn removing_a_folder_the_bin_stands_in_steps_it_out() {
+        let mut bin = MediaBin::default();
+        let mut project = project();
+        project.add_in("b1", "surf.mp4", Kind::Video, "Beach/Day 1");
+        bin.open_into("Beach/Day 1".into());
+        bin.selected.insert(project.id("b1"));
+        assert!(
+            bin.entries(project.doc())
+                .iter()
+                .any(|e| matches!(e, Entry::File(_)))
+        );
+        // The folder above it gone: the bin was inside it, so it steps
+        // out to the root and the cards it held are no longer selected.
+        bin.forget_folder("Beach");
+        assert!(bin.opened.is_none());
+        assert!(bin.selected.is_empty());
+        // A folder the bin is not inside leaves it alone.
+        bin.open_into("Alps".into());
+        bin.forget_folder("Beach");
+        assert_eq!(bin.opened.as_deref(), Some("Alps"));
     }
 
     #[test]

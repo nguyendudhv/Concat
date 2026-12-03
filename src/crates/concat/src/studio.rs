@@ -1133,6 +1133,10 @@ pub struct Studio {
     /// The media the bin's menu was opened on, when it was the bin's menu
     /// and not a clip's: the two share one set of rows and one token.
     pub menu_media: Option<String>,
+    /// The folder whose tile the bin's menu was opened on. A tile is not
+    /// a file, so it keeps its own target: its menu has the one verb a
+    /// folder has, and its row cannot be read back as a media id.
+    pub menu_folder: Option<String>,
     pub menu_token: i32,
     /// The run of one kind of continuous message being folded into one
     /// line of the activity trail; see `note_activity`.
@@ -2816,6 +2820,10 @@ pub enum Confirm {
     /// Restarting for a setting that is read only at launch: the project
     /// is saved, and opens again in the new window.
     Restart,
+    /// Removing a folder imported into the bin: its files go, and every
+    /// clip cut from them with them — a folder is many files at once, and
+    /// the sweep is worth saying out loud before it happens.
+    RemoveFolder { label: String },
     /// Applying a new address for the server, which restarts it and so
     /// stops the `jobs` scripts and apps have running.
     StopServerJobs { jobs: usize },
@@ -2981,6 +2989,7 @@ impl Studio {
             menu_bar_token: 0,
             menu_target: None,
             menu_media: None,
+            menu_folder: None,
             menu_token: 0,
             activity_burst: None,
             toast: ToastState::default(),
