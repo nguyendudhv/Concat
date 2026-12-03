@@ -2205,9 +2205,16 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
 
     app.on_confirm_accepted(on_window!(|state| {
         state.confirm_accepted();
+        // The sheet held the keys while it showed, and nothing gives
+        // them back when it goes: its FocusScope dies with it, and the
+        // shortcuts - Undo among them - went dead until somewhere was
+        // clicked. The window's blur hands them to the scope they live
+        // on; see `Focus` in util.slint.
+        Shell::with(|_, app| app.invoke_blur());
     }));
     app.on_confirm_dismissed(on_window!(|state| {
         state.confirm = None;
+        Shell::with(|_, app| app.invoke_blur());
     }));
 
     app.on_relink_all(on_window!(|state| {

@@ -762,6 +762,78 @@ mod tests {
         assert!(change.changes.is_none() && !change.can_undo);
     }
 
+    /// A folder's removal — a batch of media removals, one step — takes
+    /// its files and its clips away, and undo brings the whole of it
+    /// back: the files, the clips, and the folder labels they carried.
+    #[test]
+    fn a_removed_folder_undo_brings_its_files_and_clips_back() {
+        use concat_doc::TypedId;
+        let scratch = tempfile::tempdir().expect("scratch");
+        let mut session = Session::open_info(&made(scratch.path())).expect("opens");
+        let lane = a_lane(&session);
+        let file = |name: &str, folder: &str| concat_doc::model::Media {
+            path: format!("/media/{folder}/{name}"),
+            name: name.to_owned(),
+            kind: concat_doc::model::MediaKind::Video,
+            folder: Some(folder.to_owned()),
+            ..concat_doc::model::Media::default()
+        };
+        let mut media_ids = Vec::new();
+        for (name, folder) in [
+            ("beach.mp4", "Beach"),
+            ("dawn.mp4", "Beach/Day 1"),
+            ("keep.wav", "Loose"),
+        ] {
+            let change = session
+                .apply(&Command::AddMedia {
+                    media: file(name, folder),
+                })
+                .expect("adds a file");
+            let created = change.applied.created.expect("minted");
+            media_ids.push(created.typed::<concat_doc::model::MediaId>().expect("a media id"));
+        }
+        let clip: concat_doc::model::ItemId = session
+            .apply(&Command::AddClip {
+                media: media_ids[0],
+                lane,
+                start: concat_doc::Tick::ZERO,
+                ripple: true,
+            })
+            .expect("cuts a clip")
+            .applied
+            .created
+            .expect("minted")
+            .typed()
+            .expect("an item id");
+        let before = session.document();
+        assert_eq!(before.media.ids().count(), 3);
+
+        // The removal: every file of Beach, one batch, one step — what
+        // the confirmed dialog applies.
+        let doomed: Vec<Command> = [media_ids[0], media_ids[1]]
+            .into_iter()
+            .map(|media| Command::RemoveMedia { media })
+            .collect();
+        let change = session.apply(&Command::Batch { commands: doomed }).expect("removes");
+        assert!(change.can_undo, "the removal is one undo step");
+        assert_eq!(session.document().media.ids().count(), 1, "keep.wav");
+        assert!(session.document().items.get(clip).is_none(), "its clip went too");
+
+        session.undo().expect("undoes the removal");
+        let back = session.document();
+        assert_eq!(back.media.ids().count(), 3, "the files came back");
+        assert!(back.items.get(clip).is_some(), "the clip came back");
+        for id in &media_ids {
+            assert!(back.media.get(*id).is_some(), "the id is the same record");
+        }
+        let beach = back
+            .media
+            .get(media_ids[0])
+            .map(|record| record.folder.clone())
+            .flatten();
+        assert_eq!(beach.as_deref(), Some("Beach"), "the folder label too");
+    }
+
     #[test]
     fn a_damaged_document_is_refused_rather_than_replaced() {
         let scratch = tempfile::tempdir().expect("scratch");
