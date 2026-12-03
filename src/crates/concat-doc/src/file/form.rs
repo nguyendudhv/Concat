@@ -1388,6 +1388,7 @@ impl Form for Media {
         field(out, obj, "range", &self.range, &base.range);
         field(out, obj, "beats", &self.beats, &base.beats);
         field(out, obj, "origin", &self.origin, &base.origin);
+        field(out, obj, "folder", &self.folder, &base.folder);
         field(
             out,
             obj,
@@ -1415,6 +1416,7 @@ impl Form for Media {
                 "range" => media.range = Form::get(node, cx)?,
                 "beats" => media.beats = Form::get(node, cx)?,
                 "origin" => media.origin = Form::get(node, cx)?,
+                "folder" => media.folder = Form::get(node, cx)?,
                 "placeholder" => media.placeholder = Form::get(node, cx)?,
                 _ => return Ok(false),
             }

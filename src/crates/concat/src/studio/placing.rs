@@ -41,6 +41,44 @@ impl Studio {
                     row: 0,
                 })
             }
+            // A folder dragged out of the bin: every file it holds, its
+            // subfolders' files with them, laid end to end from the drop,
+            // in name order. The plan's ghost is the folder's whole length
+            // in the look of its first file; the label it wears is the
+            // folder's own.
+            "media-folder" => {
+                let label = payload.strip_prefix("media-folder:")?;
+                let media = crate::panes::media_bin::folder_media(self.doc(), label);
+                let first = media
+                    .first()
+                    .and_then(|id| doc_view::media(self.doc(), *id))?;
+                let duration: f32 = media
+                    .iter()
+                    .filter_map(|id| doc_view::media(self.doc(), *id))
+                    .map(|item| {
+                        if item.kind == MediaKind::Image {
+                            LAYER_DURATION
+                        } else {
+                            doc_view::len_secs(
+                                item.length.unwrap_or(concat_doc::commands::STILL_LEN),
+                            ) as f32
+                        }
+                        .max(MIN_DURATION)
+                    })
+                    .sum();
+                Some(DropPlan {
+                    kind: match first.kind {
+                        MediaKind::Audio => ClipKind::Audio,
+                        MediaKind::Image => ClipKind::Image,
+                        MediaKind::Video | MediaKind::Unknown(_) => ClipKind::Video,
+                    },
+                    label: label.rsplit('/').next().unwrap_or(label).to_owned(),
+                    media: format!("media-folder:{label}"),
+                    start: 0.0,
+                    duration: duration.max(MIN_DURATION),
+                    row: 0,
+                })
+            }
             // A title: the preset's id rides where a file's media id would,
             // "default" for the plain one.
             "text" => Some(DropPlan {
@@ -205,6 +243,21 @@ impl Studio {
                 lane: Some(lane),
                 ripple: true,
             })
+        } else if let Some(label) = plan.media.strip_prefix("media-folder:") {
+            // A folder dropped on a lane: its files and its subfolders'
+            // files, laid end to end from the drop, in name order, as one
+            // undo step. A folder with nothing on it places nothing.
+            let media = crate::panes::media_bin::folder_media(self.doc(), label);
+            if media.is_empty() {
+                None
+            } else {
+                self.apply_making(Command::AddClipsInSequence {
+                    media,
+                    start,
+                    lane: Some(lane),
+                    ripple: true,
+                })
+            }
         } else if let Some(media) = doc_view::parse::<MediaId>(&plan.media) {
             self.apply_making(Command::AddClip {
                 media,

@@ -164,21 +164,16 @@ impl Studio {
                 continue;
             }
 
-            // Restore pictures from the project's JPEG artwork cache before
-            // starting a decoder. Peaks already have their own disk cache in
-            // concat-media; thumbnails and filmstrips are what used to be
-            // recreated on every project open.
-            let mut missing = self.missing_art(&id, &kind, has_audio);
-            if missing.poster || missing.strip {
-                let cached = cached_media_art(&project_path, &id, &path, kind.clone());
-                if let Some(image) = cached.thumbnail {
-                    self.media.thumbs.insert(id.clone(), image);
-                }
-                if let Some(strip) = cached.strip {
-                    self.strips.insert(id.clone(), strip.into());
-                }
-                missing = self.missing_art(&id, &kind, has_audio);
-            }
+            // The cache restore lives inside the workers now: reading the
+            // project's JPEG artwork cache and decoding it is disk reads
+            // and pixel work, and a project with many files in the bin
+            // stalled the window's thread for minutes while it was done
+            // here, one file at a time. The poster and the strip jobs ask
+            // the cache before their decoders, and what lands is the
+            // document's own pixels, out of which the window's thread
+            // builds its images. Peaks already have their own disk cache
+            // in concat-media.
+            let missing = self.missing_art(&id, &kind, has_audio);
 
             if missing.poster {
                 self.art_pending.insert(poster_key(&id));
@@ -346,10 +341,8 @@ impl Studio {
                 cell,
                 duration,
             } = want;
-            if let Some(strip) = cached_window_art(&project_path, &id, &path, level, cell) {
-                self.windows.insert(key, strip.into());
-                continue;
-            }
+            // The cache restore lives inside the worker now, like every
+            // other artwork job; see `request_media_art`.
             self.window_pending.insert(key);
             let project = project_path.clone();
             spawn_strip(

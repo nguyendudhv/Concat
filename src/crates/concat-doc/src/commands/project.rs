@@ -121,6 +121,44 @@ impl Ed<'_> {
         Ok(())
     }
 
+    /// `replaceMedia`: a file's record becomes `with`'s, its id kept, so
+    /// every clip cutting it — on every sequence, with its place, length,
+    /// speed, effects and keys — now reads the new file. Each clip's
+    /// in-point goes back to the new file's start, its sound-stream pick
+    /// and its voice work go with the old file, and its name follows the
+    /// new one.
+    pub(crate) fn replace_media_record(
+        &mut self,
+        media: MediaId,
+        with: &Media,
+    ) -> Result<(), CommandError> {
+        let Some(_) = self.d.media.get(media) else {
+            return Err(CommandError::Gone {
+                what: "file",
+                id: media.any(),
+            });
+        };
+        let name = with.name.clone();
+        self.d.media.replace(media, with.clone())?;
+        let users: Vec<ItemId> = self.d.items.index().using_media(media).collect();
+        for id in users {
+            self.update(id, |item| {
+                let offset = item.offset;
+                if let Content::Media(cut) = &mut item.content
+                    && cut.media == media
+                {
+                    if let Some(time) = with_in_point(&cut.time, offset, Tick::ZERO) {
+                        cut.time = time;
+                    }
+                    cut.stream = None;
+                    cut.enhanced = None;
+                    item.name = name.clone();
+                }
+            })?;
+        }
+        Ok(())
+    }
+
     /// `placeCaptions`.
     pub(crate) fn place_captions(
         &mut self,

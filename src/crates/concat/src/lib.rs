@@ -596,6 +596,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         editor.set_stage_items(ModelRc::from(models.stage.clone()));
         editor.set_stage_guides(ModelRc::from(models.guides.clone()));
         editor.set_media(ModelRc::from(models.media.clone()));
+        editor.set_media_crumbs(ModelRc::from(models.media_crumbs.clone()));
         editor.set_video_effects(ModelRc::from(models.video_effects.clone()));
         editor.set_audio_effects(ModelRc::from(models.audio_effects.clone()));
         editor.set_catalogue_effects(ModelRc::from(models.catalogue_effects.clone()));
@@ -1100,6 +1101,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_media_select(on_window!(|state, row: i32, toggle: bool, range: bool| {
         state.handle(Msg::Media(MediaMsg::Select { row, toggle, range }));
     }));
+    editor.on_media_open_folder(on_window!(|state, label: SharedString| {
+        state.handle(Msg::Media(MediaMsg::OpenFolder(label.to_string())));
+    }));
     editor.on_media_focused(on_window!(|state| {
         state.handle(Msg::Media(MediaMsg::Focused));
     }));
@@ -1141,6 +1145,18 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 Some((i18n::t("common.media"), IMPORT_MEDIA_EXTENSIONS)),
                 |studio, _, _, paths| studio.handle(Msg::Media(MediaMsg::Import(paths))),
             );
+        });
+    });
+    // A folder import: the picker on a turn of its own, like the files
+    // one; the walk and the probe are the bin's worker's afterwards.
+    editor.on_import_folder(|| {
+        Shell::with(|shell, _| {
+            if shell.studio.borrow().session.is_none() {
+                return;
+            }
+            host::pick_folder_then(i18n::t("mediaBin.importFolder"), |studio, _, _, folder| {
+                studio.handle(Msg::Media(MediaMsg::ImportFolder(folder)))
+            });
         });
     });
     // Font files, the way media files come in: the system's picker, and
@@ -1917,6 +1933,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_clip_context(on_window!(|state, id: SharedString| {
         state.menu_token += 1;
         state.menu_media = None;
+        state.menu_folder = None;
         if state.clip(id.as_str()).is_none() {
             state.menu_target = None;
             return;
@@ -1931,12 +1948,26 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_media_context(on_window!(|state, row: i32| {
         state.menu_token += 1;
         state.menu_target = None;
-        state.menu_media = state
-            .media
-            .by_row(state.doc(), row)
-            .map(|card| card.id.clone());
+        // A folder tile's row names a folder and not a file: it keeps its
+        // own target, for its menu has the one verb a folder has and none
+        // of a card's rows would read back onto it.
+        state.menu_folder = state.media.folder_by_row(row);
+        state.menu_media = if state.menu_folder.is_some() {
+            None
+        } else {
+            state
+                .media
+                .by_row(state.doc(), row)
+                .map(|card| card.id.clone())
+        };
     }));
     editor.on_menu_selected(on_window!(|state, action: SharedString| {
+        if let Some(label) = state.menu_folder.clone() {
+            if action.as_str() == "remove-folder" {
+                state.ask_remove_folder(&label);
+            }
+            return;
+        }
         if let Some(id) = state.menu_media.clone() {
             state.media_action(&id, action.as_str());
             return;
@@ -2177,9 +2208,16 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
 
     app.on_confirm_accepted(on_window!(|state| {
         state.confirm_accepted();
+        // The sheet held the keys while it showed, and nothing gives
+        // them back when it goes: its FocusScope dies with it, and the
+        // shortcuts - Undo among them - went dead until somewhere was
+        // clicked. The window's blur hands them to the scope they live
+        // on; see `Focus` in util.slint.
+        Shell::with(|_, app| app.invoke_blur());
     }));
     app.on_confirm_dismissed(on_window!(|state| {
         state.confirm = None;
+        Shell::with(|_, app| app.invoke_blur());
     }));
 
     app.on_relink_all(on_window!(|state| {
@@ -2688,6 +2726,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             None,
                             |studio, _, _, paths| {
                                 studio.handle(Msg::Media(MediaMsg::Import(paths)))
+                            },
+                        ),
+                        "import-folder" => host::pick_folder_then(
+                            i18n::t("mediaBin.importFolder"),
+                            |studio, _, _, folder| {
+                                studio.handle(Msg::Media(MediaMsg::ImportFolder(folder)))
                             },
                         ),
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),

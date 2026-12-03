@@ -1873,6 +1873,9 @@ impl Studio {
         // counted on its own shelf under Generated. See MediaBin::shows.
         let items: Vec<&model::Media> = doc_view::bin(self.doc()).map(|(_, item)| item).collect();
         sync(&models.media, self.media.rows(self));
+        // The bin's crumb bar: the path to the folder it is inside,
+        // empty at the root.
+        sync(&models.media_crumbs, self.media.crumbs());
         let imported = |kind: Option<model::MediaKind>| {
             items
                 .iter()
@@ -2126,6 +2129,9 @@ impl Studio {
         if let Some(id) = self.menu_media.as_deref() {
             return self.media_menu(id);
         }
+        if self.menu_folder.is_some() {
+            return self.folder_menu();
+        }
         let Some(id) = self.menu_target.as_deref() else {
             return Vec::new();
         };
@@ -2256,6 +2262,17 @@ impl Studio {
                 Glyph::Maximize,
                 "",
                 frameable,
+            ));
+            // The file behind the clip swapped for one of the same name
+            // out of a folder picked on the spot: a re-delivery lands in
+            // the same bin records, and the folder shows there as one of
+            // its own.
+            rows.push(action(
+                "replace-folder",
+                t("timelinePane.replaceFromFolder"),
+                Glyph::Folder,
+                "",
+                !locked && doc_view::media_of(self.doc(), clip).is_some(),
             ));
             rows.push(rule());
         }
@@ -2430,6 +2447,23 @@ impl Studio {
         rows
     }
 
+    /// The menu of a folder's tile: one verb, and a dangerous one. What
+    /// it reaches is answered by `ask_remove_folder`, which asks first —
+    /// a folder is many files, and their clips, at once.
+    fn folder_menu(&self) -> Vec<MenuItemData> {
+        vec![MenuItemData {
+            id: "remove-folder".into(),
+            label: t("mediaBin.removeFolder").into(),
+            kind: MenuRow::Action,
+            glyph: Glyph::Trash,
+            shortcut: "".into(),
+            enabled: true,
+            danger: true,
+            checkable: false,
+            checked: false,
+        }]
+    }
+
     /// A row of a bin card's menu, for the media it was opened on.
     pub fn media_action(&mut self, id: &str, action: &str) {
         log::debug!("media menu: {action} on {id}");
@@ -2531,6 +2565,13 @@ impl Studio {
                     t("studio.importMedia"),
                     Glyph::Import,
                     &keymap::label(&self.prefs, "import"),
+                    true,
+                ),
+                row(
+                    "import-folder",
+                    t("mediaBin.importFolder"),
+                    Glyph::Import,
+                    "",
                     true,
                 ),
                 row(

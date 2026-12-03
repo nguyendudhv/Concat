@@ -15,7 +15,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use concat_doc::model::MediaKind;
 use concat_host::export::Exporter;
@@ -500,6 +501,92 @@ pub fn spawn_in_project_publishing<T: Send + 'static>(
     });
 }
 
+/// [`spawn_in_project`] for work that is a list of files read the same
+/// way — a folder's media, a picked folder's matches. One job takes each
+/// slice of the list, so the pool's io workers read them at once: a
+/// folder's two hundred probes are then a slice apiece rather than one
+/// worker's four and a half minutes, which is what a 196-file import
+/// measured before (a stalled io worker, twice).
+///
+/// The slices write into one answer, each at its own place, so the order
+/// of `items` is the order of the result — the bin's import order among
+/// them. The slice that ends last hands the whole answer to `then`, once
+/// and on the window's thread: the batch stays one undo step and one
+/// publish, as a single job would have made it.
+pub fn spawn_in_project_fanned<T: Send + Sync + 'static, R: Send + 'static>(
+    items: Vec<T>,
+    one: impl Fn(&T) -> R + Send + Sync + 'static,
+    then: impl FnOnce(&mut Studio, &App, &Models, Vec<R>) + Send + 'static,
+) {
+    let epoch = project_epoch();
+    let total = items.len();
+    if total == 0 {
+        deliver(Some(epoch), Vec::new(), then);
+        return;
+    }
+    let workers = concat_host::jobs::scheduler()
+        .budget()
+        .lane(sched::Lane::Io)
+        .workers
+        .max(1);
+    // Two slices a worker: a slice ends often enough that the pool stays
+    // fed while one of them finds a slow disk, without a job per file.
+    let step = total.div_ceil(workers * 2).max(1);
+    let items = Arc::new(items);
+    let one = Arc::new(one);
+    let then = Arc::new(Mutex::new(Some(then)));
+    let answer: Arc<Mutex<Vec<Option<R>>>> =
+        Arc::new(Mutex::new((0..total).map(|_| None).collect()));
+    let left = Arc::new(AtomicUsize::new(total.div_ceil(step)));
+    let mut from = 0;
+    while from < total {
+        let to = (from + step).min(total);
+        let (items, one, answer, left, then) = (
+            Arc::clone(&items),
+            Arc::clone(&one),
+            Arc::clone(&answer),
+            Arc::clone(&left),
+            Arc::clone(&then),
+        );
+        submit(
+            sched::Lane::Io,
+            "host: a slice of a folder's files",
+            Some(epoch),
+            move || {
+                // Read and decode outside the lock; it is held only to
+                // put a slice's answers where they belong.
+                let made: Vec<(usize, R)> = items[from..to]
+                    .iter()
+                    .enumerate()
+                    .map(|(at, item)| (from + at, one(item)))
+                    .collect();
+                {
+                    let mut held = answer
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    for (at, found) in made {
+                        held[at] = Some(found);
+                    }
+                }
+                if left.fetch_sub(1, Ordering::AcqRel) != 1 {
+                    return;
+                }
+                let Some(then) = then.lock().unwrap_or_else(|p| p.into_inner()).take() else {
+                    return;
+                };
+                let whole = answer
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .iter_mut()
+                    .filter_map(|slot| slot.take())
+                    .collect();
+                deliver(Some(epoch), whole, then);
+            },
+        );
+        from = to;
+    }
+}
+
 /// [`spawn_in_project`] for the monitor's frames. While playback runs a
 /// frame arrives every few dozen milliseconds and changes nothing but the
 /// picture, so only the picture is published then; the transport's own
@@ -681,6 +768,14 @@ pub fn pick_files_then(
     );
 }
 
+/// [`pick_files_then`] for a folder: one folder picked, or nothing.
+pub fn pick_folder_then(
+    title: String,
+    then: impl FnOnce(&mut Studio, &App, &Models, std::path::PathBuf) + Send + 'static,
+) {
+    after_dialog(move || crate::platform::pick_folder(&title, ""), then);
+}
+
 fn on_ui_gated(epoch: Option<u64>, body: impl FnOnce(&mut Studio, &App, &Models) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
         Shell::with(|shell, app| {
@@ -709,7 +804,9 @@ pub fn image_of(frame: &concat_core::frame::Frame) -> slint::Image {
 /// The picture at `path`, if it can be read, as a Slint image. A file that
 /// is not there is `None` without a word: Slint prints every load that
 /// fails, and a cached picture not drawn yet is the expected case, not a
-/// fault.
+/// fault. For the odd small picture the window asks for now and then -
+/// a template's preview - not the artwork cache, whose restore decodes
+/// on workers; see [`cached_media_art`].
 pub fn image_at(path: &std::path::Path) -> Option<slint::Image> {
     if !path.is_file() {
         return None;
@@ -717,22 +814,28 @@ pub fn image_at(path: &std::path::Path) -> Option<slint::Image> {
     slint::Image::load_from_path(path).ok()
 }
 
+/// A frame decoded from a picture on disk, as the document's own pixels:
+/// what a worker may make of a cached JPEG and hand the window's thread,
+/// which alone may build a `slint::Image` of it.
+fn decoded_jpeg(path: &std::path::Path) -> Option<concat_core::frame::Frame> {
+    let decoder = image::ImageReader::open(path).ok()?;
+    let decoded = decoder.decode().ok()?;
+    let (width, height) = (decoded.width(), decoded.height());
+    concat_core::frame::Frame::from_rgba(width, height, decoded.into_rgba8().into_raw())
+}
+
 /// A filmstrip restored from the project's artwork cache.
 pub struct CachedStrip {
-    /// The strip image.
-    pub image: slint::Image,
+    /// The strip's frames, side by side, as the document's own pixels.
+    pub frame: concat_core::frame::Frame,
     /// How many frames the picture holds.
     pub frames: u32,
-    /// One frame's width in the picture's pixels.
-    pub frame_width: u32,
-    /// The picture's height in pixels.
-    pub height: u32,
 }
 
 /// Artwork restored from the project's cache.
 pub struct CachedMediaArt {
     /// Cached thumbnail, when present.
-    pub thumbnail: Option<slint::Image>,
+    pub thumbnail: Option<concat_core::frame::Frame>,
     /// Cached filmstrip, when present.
     pub strip: Option<CachedStrip>,
 }
@@ -741,7 +844,11 @@ pub struct CachedMediaArt {
 ///
 /// The cache key includes the media id plus the source file's size and mtime,
 /// so replacing a file with the same project media id naturally misses and
-/// regenerates fresh artwork.
+/// regenerates fresh artwork. The reads and the JPEG decode belong on a
+/// worker: they are disk reads and pixel work, and a project with many
+/// files restored here one at a time stalled the window's thread for
+/// minutes. The window's thread builds its images from the frames the
+/// worker hands back.
 pub fn cached_media_art(project: &str, id: &str, path: &str, kind: MediaKind) -> CachedMediaArt {
     if kind == MediaKind::Audio {
         return CachedMediaArt {
@@ -753,7 +860,7 @@ pub fn cached_media_art(project: &str, id: &str, path: &str, kind: MediaKind) ->
     let dir = art_cache_dir(project);
     let stem = art_cache_stem(id, path);
 
-    let thumbnail = image_at(&dir.join(format!("{stem}.thumb.jpg")));
+    let thumbnail = decoded_jpeg(&dir.join(format!("{stem}.thumb.jpg")));
 
     let strip = std::fs::read_dir(&dir).ok().and_then(|entries| {
         let prefix = format!("{stem}.strip.");
@@ -763,18 +870,11 @@ pub fn cached_media_art(project: &str, id: &str, path: &str, kind: MediaKind) ->
             let rest = name.strip_prefix(&prefix)?.strip_suffix(".jpg")?;
             let mut parts = rest.split('.');
             let frames: u32 = parts.next()?.parse().ok()?;
-            let frame_width: u32 = parts.next()?.parse().ok()?;
-            let height: u32 = parts.next()?.parse().ok()?;
             if parts.next().is_some() {
                 return None;
             }
-            let image = image_at(&entry.path())?;
-            Some(CachedStrip {
-                image,
-                frames,
-                frame_width,
-                height,
-            })
+            let frame = decoded_jpeg(&entry.path())?;
+            Some(CachedStrip { frame, frames })
         })
     });
 
@@ -868,7 +968,8 @@ fn save_frame_jpeg(
 /// The stretches are cells on a grid over the footage: at `level` k a cell
 /// spans 1/2^k of it, and cell `j` starts at j/2^(k+1), so cells overlap by
 /// half and any cut no longer than half a cell fits wholly in one. See
-/// [`strip_window`].
+/// [`strip_window`]. The decode belongs on a worker, like every cache
+/// restore; see [`cached_media_art`].
 pub fn cached_window_art(
     project: &str,
     id: &str,
@@ -888,18 +989,11 @@ pub fn cached_window_art(
             let rest = name.strip_prefix(&prefix)?.strip_suffix(".jpg")?;
             let mut parts = rest.split('.');
             let frames: u32 = parts.next()?.parse().ok()?;
-            let frame_width: u32 = parts.next()?.parse().ok()?;
-            let height: u32 = parts.next()?.parse().ok()?;
             if parts.next().is_some() {
                 return None;
             }
-            let image = image_at(&entry.path())?;
-            Some(CachedStrip {
-                image,
-                frames,
-                frame_width,
-                height,
-            })
+            let frame = decoded_jpeg(&entry.path())?;
+            Some(CachedStrip { frame, frames })
         })
 }
 
@@ -946,6 +1040,16 @@ pub fn window_art(
     cell: u32,
     duration: f64,
 ) -> WindowArt {
+    // The cache first, decoded here on the worker; a miss samples the
+    // footage and files the cell for the runs after it.
+    if let Some(cached) = cached_window_art(&project, &id, &path, level, cell) {
+        return WindowArt {
+            id,
+            level,
+            cell,
+            strip: Some((cached.frame, cached.frames)),
+        };
+    }
     let from = window_start(level, cell) * duration;
     let to = from + window_span(level) * duration;
     let strip = media::filmstrip_between(&path, from, to, STRIP_FRAMES, STRIP_HEIGHT)
@@ -1033,6 +1137,20 @@ pub fn media_poster(
     duration: Option<f64>,
     project: String,
 ) -> MediaPoster {
+    // The project's artwork cache first: the JPEG a run before this one
+    // wrote decodes to the document's own pixels here, on the worker, and
+    // the window's thread builds its image of the frame this hands back.
+    // A miss decodes the footage and files what it found in the cache, as
+    // before.
+    let cached = cached_media_art(&project, &id, &path, kind.clone());
+    if let Some(thumbnail) = cached.thumbnail {
+        let strip = cached.strip.map(|strip| (strip.frame, strip.frames));
+        return MediaPoster {
+            id,
+            thumbnail: Some(thumbnail),
+            strip,
+        };
+    }
     let thumbnail = match kind {
         MediaKind::Video | MediaKind::Image => {
             media::card_still(&path, poster_instant(&kind, duration), POSTER_WIDTH).ok()
@@ -1088,6 +1206,16 @@ pub fn media_strip(
     project: String,
     range: Option<concat_media::ColorRange>,
 ) -> MediaArt {
+    // The cache first, decoded on this worker; a miss decodes the
+    // footage and files the strip for the runs after it.
+    if let Some(cached) = cached_media_art(&project, &id, &path, MediaKind::Video).strip {
+        return MediaArt {
+            id,
+            stream: None,
+            peaks: None,
+            strip: Some((cached.frame, cached.frames)),
+        };
+    }
     // The filmstrip reads the proxy where the file has one: the tiles are
     // small, and a 4K file's frames cost more than they show.
     let strip_source = concat_host::proxy::existing(std::path::Path::new(&project), &path, range)

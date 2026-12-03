@@ -105,10 +105,10 @@ use crate::format::{
 };
 use crate::grading;
 use crate::host::{
-    CachedStrip, Host, MediaArt, MediaPoster, WindowArt, cached_media_art, cached_window_art,
-    image_at, image_of, media_peaks, media_poster, media_strip, on_ui_in_project, spawn, spawn_art,
-    spawn_in_project, spawn_long, spawn_long_in_project, spawn_poster, spawn_strip, spawn_wave,
-    strip_window, window_art, window_span, window_start,
+    Host, MediaArt, MediaPoster, WindowArt, image_at, image_of, media_peaks, media_poster,
+    media_strip, on_ui_in_project, spawn, spawn_art, spawn_in_project, spawn_long,
+    spawn_long_in_project, spawn_poster, spawn_strip, spawn_wave, strip_window, window_art,
+    window_span, window_start,
 };
 use crate::i18n::{self, t, tf};
 use crate::keymap;
@@ -221,17 +221,6 @@ impl EnhancePreview {
                 strength,
             ));
             self.after_percent = percent;
-        }
-    }
-}
-
-impl From<CachedStrip> for Strip {
-    fn from(strip: CachedStrip) -> Self {
-        Self {
-            image: strip.image,
-            frames: strip.frames as i32,
-            frame_width: strip.frame_width as i32,
-            height: strip.height as i32,
         }
     }
 }
@@ -759,6 +748,9 @@ pub struct Models {
     pub stage: Rc<VecModel<StageItemData>>,
     pub guides: Rc<VecModel<StageGuideData>>,
     pub media: Rc<VecModel<MediaItemData>>,
+    /// The bin's folder crumbs, the path from the root to the folder the
+    /// bin is inside; empty at the root. See `MediaBin::crumbs`.
+    pub media_crumbs: Rc<VecModel<FolderCrumbData>>,
     pub templates: Rc<VecModel<TemplateCardData>>,
     pub video_effects: Rc<VecModel<EffectData>>,
     pub audio_effects: Rc<VecModel<EffectData>>,
@@ -874,6 +866,7 @@ impl Models {
             stage: Rc::new(VecModel::default()),
             guides: Rc::new(VecModel::default()),
             media: Rc::new(VecModel::default()),
+            media_crumbs: Rc::new(VecModel::default()),
             templates: Rc::new(VecModel::default()),
             video_effects: Rc::new(VecModel::default()),
             audio_effects: Rc::new(VecModel::default()),
@@ -1144,6 +1137,10 @@ pub struct Studio {
     /// The media the bin's menu was opened on, when it was the bin's menu
     /// and not a clip's: the two share one set of rows and one token.
     pub menu_media: Option<String>,
+    /// The folder whose tile the bin's menu was opened on. A tile is not
+    /// a file, so it keeps its own target: its menu has the one verb a
+    /// folder has, and its row cannot be read back as a media id.
+    pub menu_folder: Option<String>,
     pub menu_token: i32,
     /// The run of one kind of continuous message being folded into one
     /// line of the activity trail; see `note_activity`.
@@ -1956,6 +1953,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::RemoveMedia { .. } => "Remove media",
         Command::SetMediaPlaceholder { .. } => "Set media as a template slot",
         Command::FillSlot { .. } => "Fill template slot",
+        Command::ReplaceMedia { .. } => "Replace file",
         Command::Batch { .. } => "Several edits",
         Command::AddClip { .. }
         | Command::AddClipAtFirstFree { .. }
@@ -2826,6 +2824,10 @@ pub enum Confirm {
     /// Restarting for a setting that is read only at launch: the project
     /// is saved, and opens again in the new window.
     Restart,
+    /// Removing a folder imported into the bin: its files go, and every
+    /// clip cut from them with them — a folder is many files at once, and
+    /// the sweep is worth saying out loud before it happens.
+    RemoveFolder { label: String },
     /// Applying a new address for the server, which restarts it and so
     /// stops the `jobs` scripts and apps have running.
     StopServerJobs { jobs: usize },
@@ -2993,6 +2995,7 @@ impl Studio {
             menu_bar_token: 0,
             menu_target: None,
             menu_media: None,
+            menu_folder: None,
             menu_token: 0,
             activity_burst: None,
             toast: ToastState::default(),
